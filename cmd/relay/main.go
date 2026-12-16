@@ -39,17 +39,22 @@ func main() {
 	// Create initial stream with sender
 
 	t := multiplexing.NewTunnelMux()
-	initConn, err := ln.Accept()
-	if err != nil {
-		log.Fatal(err)
+
+	// Loop until a connection successfully authenticates as the owner
+	var initConn net.Conn
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			log.Fatal(err)
+		}
+		if AuthHandshake(secret, conn) {
+			initConn = conn
+			break
+		}
+		log.Println("Auth handshake failed, closing connection")
+		conn.Close()
 	}
 	defer initConn.Close()
-
-	// Do initial auth-handshake
-
-	if !AuthHandshake(secret, initConn) {
-		log.Fatal("Auth handshake failed")
-	}
 
 	// Bind the sender-stream as the owner of the tunnel
 
@@ -60,6 +65,7 @@ func main() {
 		conn, err := ln.Accept()
 		if err != nil {
 			fmt.Println(err)
+			continue
 		}
 
 		// Create goroutines for every new connection & add to subscribers
@@ -74,18 +80,21 @@ func main() {
 func AuthHandshake(secret string, conn net.Conn) bool {
 	p, err := protocol.RecvPacket(conn)
 	if err != nil {
-		log.Fatal(err)
+		log.Println(err)
+		return false
 	}
 
 	if multiplexing.Authorize(string(p.GetPayload()), secret) {
 		if err := protocol.SendPacket(protocol.NewPacket(newStreamId(), []byte("OK")), conn); err != nil {
-			log.Fatal(err)
+			log.Println(err)
+			conn.Close()
 		}
 		return true
 	}
 
 	if err := protocol.SendPacket(protocol.NewPacket(newStreamId(), []byte("BAD")), conn); err != nil {
-		log.Fatal(err)
+		log.Println(err)
+		conn.Close()
 	}
 	return false
 }
